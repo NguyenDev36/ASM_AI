@@ -230,7 +230,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User | 
 def login_page(request: Request):
     """Hiển thị trang đăng nhập."""
     return templates.TemplateResponse(
-        "login.html", {"request": request, "error": None, "message": None}
+        "login.html", {"error": None, "message": None}
     )
 
 
@@ -244,9 +244,9 @@ def login_submit(
     """Xử lý kiểm tra tài khoản & mật khẩu khi người dùng bấm Đăng nhập."""
     user = db.query(User).filter(User.username == username.strip()).first()
     if not user or user.password_hash != hash_password(password):
-        return templates.TemplateResponse(
+        return templates.TemplateResponse(request=request, name=
             "login.html",
-            {"request": request, "error": "Sai tên đăng nhập hoặc mật khẩu!", "message": None},
+            {"error": "Sai tên đăng nhập hoặc mật khẩu!", "message": None},
         )
     # Lưu tên đăng nhập vào session và chuyển hướng về trang chủ
     request.session["user"] = user.username
@@ -263,8 +263,8 @@ def logout(request: Request):
 @app.get("/forgot-password", response_class=HTMLResponse, tags=["Giao diện Web"])
 def forgot_password_page(request: Request):
     """Hiển thị trang quên mật khẩu."""
-    return templates.TemplateResponse(
-        "forgot_password.html", {"request": request, "error": None, "message": None}
+    return templates.TemplateResponse(request=request, name=
+        "forgot_password.html", {"error": None, "message": None}
     )
 
 
@@ -283,29 +283,26 @@ def forgot_password_submit(
         .first()
     )
     if not user:
-        return templates.TemplateResponse(
+        return templates.TemplateResponse(request=request, name=
             "forgot_password.html",
             {
-                "request": request,
                 "error": "Tên đăng nhập và Email không khớp với dữ liệu hệ thống!",
                 "message": None,
             },
         )
     if len(new_password.strip()) < 4:
-        return templates.TemplateResponse(
+        return templates.TemplateResponse(request=request, name=
             "forgot_password.html",
             {
-                "request": request,
                 "error": "Mật khẩu mới phải có ít nhất 4 ký tự!",
                 "message": None,
             },
         )
     user.password_hash = hash_password(new_password.strip())
     db.commit()
-    return templates.TemplateResponse(
+    return templates.TemplateResponse(request=request, name=
         "login.html",
         {
-            "request": request,
             "error": None,
             "message": "Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới.",
         },
@@ -382,10 +379,9 @@ def dashboard(
     ml_metrics = ML_BUNDLE.get("metrics_table", []) if ML_BUNDLE else []
     best_model_name = ML_BUNDLE.get("model_name", "Logistic Regression") if ML_BUNDLE else "N/A"
 
-    return templates.TemplateResponse(
+    return templates.TemplateResponse(request=request, name=
         "index.html",
         {
-            "request": request,
             "user": user,
             "orders": orders,
             "page": page,
