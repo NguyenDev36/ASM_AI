@@ -1,5 +1,6 @@
 fastapi[standard]
 sqlalchemy
+psycopg[binary]
 psycopg2-binary
 pydantic
 python-dotenv
