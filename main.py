@@ -230,7 +230,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User | 
 def login_page(request: Request):
     """Hiển thị trang đăng nhập."""
     return templates.TemplateResponse(
-        "login.html", {"error": None, "message": None}
+        request=request, name="login.html", context={"error": None, "message": None}
     )
 
 
