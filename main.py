@@ -16,20 +16,14 @@ from database import engine, Base, get_db, SessionLocal
 from models import Order, OrderLog, User
 from schemas import OrderCreate, OrderUpdate, OrderResponse, PredictRequest, OrderLogResponse
 
-# ==============================================================================
-# BƯỚC 1: KHỞI TẠO CƠ SỞ DỮ LIỆU & TÀI KHOẢN MẶC ĐỊNH
-# ==============================================================================
-# Tự động tạo các bảng (orders, order_logs, users) trong PostgreSQL/Supabase nếu chưa tồn tại
 Base.metadata.create_all(bind=engine)
 
 
 def hash_password(password: str) -> str:
-    """Băm mật khẩu bằng SHA-256 để không lưu mật khẩu dạng văn bản thuần trong DB."""
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
 def ensure_default_admin():
-    """Tạo sẵn 1 tài khoản admin mặc định (admin / 123456) để dễ dàng đăng nhập và kiểm thử."""
     db = SessionLocal()
     try:
         admin = db.query(User).filter(User.username == "admin").first()
@@ -51,11 +45,6 @@ def ensure_default_admin():
 
 ensure_default_admin()
 
-# ==============================================================================
-# BƯỚC 2: NẠP MÔ HÌNH AI PHÂN LOẠI ĐƠN HÀNG (MODULE 2)
-# ==============================================================================
-# Đường dẫn tới file .pkl đã được huấn luyện từ 3 mô hình (Logistic Regression,
-# Decision Tree, Random Forest) và chọn ra mô hình có F1-Score cao nhất.
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "ml_artifacts" / "priority_classifier.pkl"
 
@@ -65,12 +54,6 @@ if MODEL_PATH.exists():
 
 
 def predict_order_priority(product: str, description: str, total: float = 0) -> dict:
-    """
-    Hàm dự đoán mức độ ưu tiên (High / Medium / Low) và gợi ý xử lý cho đơn hàng:
-    1. Ghép tên sản phẩm + mô tả đơn hàng thành chuỗi văn bản chữ thường.
-    2. Dùng TfidfVectorizer đã lưu trong file .pkl để biến văn bản thành vector số.
-    3. Đưa vector vào mô hình tối ưu nhất (Logistic Regression) để dự đoán nhãn và xác suất.
-    """
     text = f"{product or ''} {description or ''}".lower().strip()
     if ML_BUNDLE is not None:
         vectorizer = ML_BUNDLE["vectorizer"]
@@ -78,14 +61,12 @@ def predict_order_priority(product: str, description: str, total: float = 0) -> 
         vec = vectorizer.transform([text])
         pred_label = str(model.predict(vec)[0])
 
-        # Tính độ tin cậy (%) nếu mô hình hỗ trợ predict_proba
         confidence = 95.0
         if hasattr(model, "predict_proba"):
             probs = model.predict_proba(vec)[0]
             confidence = round(float(max(probs)) * 100, 2)
         model_used = ML_BUNDLE.get("model_name", "Logistic Regression")
     else:
-        # Dự phòng nếu chưa có file .pkl
         if total >= 50_000_000:
             pred_label = "High"
         elif total >= 20_000_000:
@@ -95,7 +76,6 @@ def predict_order_priority(product: str, description: str, total: float = 0) -> 
         confidence = 100.0
         model_used = "Rule-based Fallback"
 
-    # Tạo đánh giá và gợi ý hành động tự động cho nhân viên vận hành
     recommendations = {
         "High": "Đơn hàng giá trị cao / ưu tiên đặc biệt: Cần gọi xác nhận trong 15 phút, đóng gói chống sốc 2 lớp, giao hỏa tốc và gửi email chăm sóc VIP.",
         "Medium": "Đơn hàng tiêu chuẩn mức trung bình: Xử lý đóng gói trong ngày, gửi mã vận đơn qua SMS/Email cho khách theo dõi.",
@@ -110,9 +90,6 @@ def predict_order_priority(product: str, description: str, total: float = 0) -> 
     }
 
 
-# ==============================================================================
-# BƯỚC 3: TÁC VỤ CHẠY NGẦM SOẠN EMAIL BẰNG OPENAI API (MODULE 3)
-# ==============================================================================
 def generate_and_log_high_priority_email(
     order_id: str,
     customer_name: str,
@@ -120,13 +97,6 @@ def generate_and_log_high_priority_email(
     total: float,
     description: str | None,
 ):
-    """
-    Hàm chạy dưới nền (BackgroundTasks) khi có đơn hàng ưu tiên 'High':
-    - Gọi OpenAI API (nếu có OPENAI_API_KEY) để soạn thư cảm ơn & xác nhận ưu tiên VIP.
-    - Nếu chưa cấu hình API Key hoặc hết hạn mức, hệ thống tự sinh mẫu email chuẩn
-      để đảm bảo tính năng luôn hoạt động ổn định khi chấm bài.
-    - Lưu toàn bộ nội dung email vào bảng `order_logs` trong Database.
-    """
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     subject = f"[Ưu Tiên VIP] Xác nhận đơn hàng #{order_id} - Chăm sóc khách hàng đặc biệt"
     ai_source = "OpenAI API (gpt-4o-mini)"
@@ -169,7 +139,6 @@ def generate_and_log_high_priority_email(
             f"Trân trọng,\nBộ phận Chăm sóc Khách hàng VIP."
         )
 
-    # Mở session DB riêng cho Background Task để lưu vào bảng order_logs
     db = SessionLocal()
     try:
         log_entry = OrderLog(
@@ -189,46 +158,35 @@ def generate_and_log_high_priority_email(
         db.close()
 
 
-# ==============================================================================
-# BƯỚC 4: KHỞI TẠO ỨNG DỤNG FASTAPI, SESSION & BẢO MẬT API KEY
-# ==============================================================================
 app = FastAPI(
     title="Hệ thống Phân loại & Đánh giá Đơn hàng AI",
     description="Ứng dụng Web & API quản lý đơn hàng tích hợp Machine Learning & OpenAI (Module 1-4)",
     version="2.0.0",
 )
 
-# Middleware lưu phiên đăng nhập (Cookie Session) cho giao diện Web
 SECRET_KEY = os.getenv("SECRET_KEY", "chuoi-bi-mat-session-asm-ai-2026")
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-# Bảo mật API Key cho các endpoint tích hợp bên ngoài (Tiêu chí Y4)
 EXPECTED_API_KEY = os.getenv("API_KEY", "asm-secret-key-2026")
 
 
 def verify_api_key(x_api_key: str | None = Header(default=None)):
-    """Kiểm tra header X-API-Key nếu client gọi API từ bên ngoài."""
     if x_api_key is not None and x_api_key != EXPECTED_API_KEY:
         raise HTTPException(status_code=401, detail="X-API-Key không hợp lệ")
     return True
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User | None:
-    """Lấy thông tin người dùng đang đăng nhập từ Session."""
     username = request.session.get("user")
     if not username:
         return None
     return db.query(User).filter(User.username == username).first()
 
 
-# ==============================================================================
-# BƯỚC 5: CÁC ROUTE GIAO DIỆN WEB (ĐĂNG NHẬP, QUÊN MẬT KHẨU, DASHBOARD, AI)
-# ==============================================================================
 @app.get("/login", response_class=HTMLResponse, tags=["Giao diện Web"])
 def login_page(request: Request):
-    """Hiển thị trang đăng nhập."""
     return templates.TemplateResponse(
         request=request, name="login.html", context={"error": None, "message": None}
     )
@@ -241,30 +199,27 @@ def login_submit(
     password: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    """Xử lý kiểm tra tài khoản & mật khẩu khi người dùng bấm Đăng nhập."""
     user = db.query(User).filter(User.username == username.strip()).first()
     if not user or user.password_hash != hash_password(password):
-        return templates.TemplateResponse(request=request, name=
-            "login.html",
-            {"error": "Sai tên đăng nhập hoặc mật khẩu!", "message": None},
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"error": "Sai tên đăng nhập hoặc mật khẩu!", "message": None},
         )
-    # Lưu tên đăng nhập vào session và chuyển hướng về trang chủ
     request.session["user"] = user.username
     return RedirectResponse(url="/", status_code=303)
 
 
 @app.get("/logout", tags=["Giao diện Web"])
 def logout(request: Request):
-    """Xóa session đăng nhập và quay lại trang login."""
     request.session.clear()
     return RedirectResponse(url="/login", status_code=303)
 
 
 @app.get("/forgot-password", response_class=HTMLResponse, tags=["Giao diện Web"])
 def forgot_password_page(request: Request):
-    """Hiển thị trang quên mật khẩu."""
-    return templates.TemplateResponse(request=request, name=
-        "forgot_password.html", {"error": None, "message": None}
+    return templates.TemplateResponse(
+        request=request, name="forgot_password.html", context={"error": None, "message": None}
     )
 
 
@@ -276,33 +231,35 @@ def forgot_password_submit(
     new_password: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    """Xác minh username + email đăng ký và cập nhật mật khẩu mới."""
     user = (
         db.query(User)
         .filter(User.username == username.strip(), User.email == email.strip())
         .first()
     )
     if not user:
-        return templates.TemplateResponse(request=request, name=
-            "forgot_password.html",
-            {
+        return templates.TemplateResponse(
+            request=request,
+            name="forgot_password.html",
+            context={
                 "error": "Tên đăng nhập và Email không khớp với dữ liệu hệ thống!",
                 "message": None,
             },
         )
     if len(new_password.strip()) < 4:
-        return templates.TemplateResponse(request=request, name=
-            "forgot_password.html",
-            {
+        return templates.TemplateResponse(
+            request=request,
+            name="forgot_password.html",
+            context={
                 "error": "Mật khẩu mới phải có ít nhất 4 ký tự!",
                 "message": None,
             },
         )
     user.password_hash = hash_password(new_password.strip())
     db.commit()
-    return templates.TemplateResponse(request=request, name=
-        "login.html",
-        {
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={
             "error": None,
             "message": "Đặt lại mật khẩu thành công! Vui lòng đăng nhập bằng mật khẩu mới.",
         },
@@ -318,17 +275,10 @@ def dashboard(
     page: int = 1,
     db: Session = Depends(get_db),
 ):
-    """
-    Trang chủ Dashboard:
-    - Yêu cầu đăng nhập (nếu chưa đăng nhập sẽ tự chuyển sang /login).
-    - Hiển thị các thẻ thống kê tổng quan, biểu đồ Chart.js, công cụ dự đoán AI,
-      bảng danh sách đơn hàng có bộ lọc & phân trang, và nhật ký email AI (OrderLogs).
-    """
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
 
-    # 1. Truy vấn danh sách đơn hàng theo bộ lọc điều kiện
     page_size = 15
     page = max(1, page)
     query = db.query(Order)
@@ -350,7 +300,6 @@ def dashboard(
     total_pages = max(1, (filtered_count + page_size - 1) // page_size)
     orders = query.offset((page - 1) * page_size).limit(page_size).all()
 
-    # 2. Tính toán số liệu thống kê toàn hệ thống để vẽ biểu đồ
     total_orders = db.query(func.count(Order.order_id)).scalar() or 0
     total_revenue = db.query(func.sum(Order.total)).scalar() or 0.0
 
@@ -370,18 +319,17 @@ def dashboard(
     )
     by_status = {s: cnt for s, cnt in status_rows}
 
-    # 3. Lấy 10 email phản hồi AI mới nhất từ bảng OrderLogs (Module 3)
     recent_logs = (
         db.query(OrderLog).order_by(OrderLog.id.desc()).limit(10).all()
     )
 
-    # 4. Lấy bảng so sánh 3 model ML đã huấn luyện (Module 2)
     ml_metrics = ML_BUNDLE.get("metrics_table", []) if ML_BUNDLE else []
     best_model_name = ML_BUNDLE.get("model_name", "Logistic Regression") if ML_BUNDLE else "N/A"
 
-    return templates.TemplateResponse(request=request, name=
-        "index.html",
-        {
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={
             "user": user,
             "orders": orders,
             "page": page,
@@ -415,7 +363,6 @@ def web_create_order(
     status: str = Form("Đang xử lý"),
     db: Session = Depends(get_db),
 ):
-    """Tạo đơn hàng mới từ form trên Web: tự động gọi AI phân loại và chạy ngầm soạn email nếu High."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -425,7 +372,6 @@ def web_create_order(
     if existed:
         return RedirectResponse(url="/?search=" + oid, status_code=303)
 
-    # Nếu người dùng chọn "Tự động phân loại bằng AI", gọi mô hình ML dự đoán
     if priority == "AUTO" or not priority:
         ai_res = predict_order_priority(product, product_description, total)
         final_priority = ai_res["predicted_priority"]
@@ -445,7 +391,6 @@ def web_create_order(
     db.add(new_order)
     db.commit()
 
-    # Kích hoạt BackgroundTasks (Module 3) nếu đơn hàng thuộc mức ưu tiên High
     if final_priority == "High":
         background_tasks.add_task(
             generate_and_log_high_priority_email,
@@ -459,16 +404,12 @@ def web_create_order(
     return RedirectResponse(url="/", status_code=303)
 
 
-# ==============================================================================
-# BƯỚC 6: REST API ENDPOINTS CHO ĐƠN HÀNG, DỰ ĐOÁN AI & THỐNG KÊ (MODULE 1-3)
-# ==============================================================================
 @app.post("/orders", response_model=OrderResponse, tags=["API Đơn hàng"], dependencies=[Depends(verify_api_key)])
 def create_order_api(
     data: OrderCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """API tạo đơn hàng mới (có tích hợp AI phân loại & BackgroundTasks soạn email)."""
     existed = db.query(Order).filter(Order.order_id == data.order_id).first()
     if existed:
         raise HTTPException(status_code=400, detail="Mã đơn hàng (order_id) đã tồn tại")
@@ -507,7 +448,6 @@ def get_orders_api(
     search: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """API lấy danh sách đơn hàng kèm bộ lọc và phân trang."""
     query = db.query(Order)
     if priority:
         query = query.filter(Order.priority == priority)
@@ -577,7 +517,6 @@ def delete_order(order_id: str, db: Session = Depends(get_db)):
 
 @app.post("/ai/predict", tags=["AI & Gợi ý"])
 def ai_predict_endpoint(payload: PredictRequest):
-    """API dự đoán mức độ ưu tiên đơn hàng từ mô tả và đưa ra gợi ý xử lý."""
     return predict_order_priority(
         payload.product, payload.product_description, payload.total or 0
     )
@@ -585,13 +524,11 @@ def ai_predict_endpoint(payload: PredictRequest):
 
 @app.get("/order-logs", response_model=list[OrderLogResponse], tags=["AI & Gợi ý"])
 def get_order_logs(limit: int = 20, db: Session = Depends(get_db)):
-    """API xem danh sách email AI đã tự động soạn cho đơn hàng High (Module 3)."""
     return db.query(OrderLog).order_by(OrderLog.id.desc()).limit(limit).all()
 
 
 @app.get("/orders-stats/summary", tags=["Thống kê"])
 def get_orders_summary(db: Session = Depends(get_db)):
-    """API tổng hợp số liệu thống kê doanh thu và số lượng đơn hàng."""
     total_orders = db.query(func.count(Order.order_id)).scalar() or 0
     total_revenue = db.query(func.sum(Order.total)).scalar() or 0.0
 
