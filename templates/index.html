@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Quản lý & Phân loại Đơn hàng AI</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { background-color: #f4f6f9; }
+    .navbar { background: #1e3c72; }
+    .stat-card { border: none; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+    .card { border: none; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+    .badge-high { background-color: #dc3545; }
+    .badge-medium { background-color: #fd7e14; }
+    .badge-low { background-color: #198754; }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-dark px-4 py-2 mb-4">
+    <span class="navbar-brand fw-bold">HỆ THỐNG QUẢN LÝ & PHÂN LOẠI ĐƠN HÀNG AI</span>
+    <div class="d-flex align-items-center gap-3 text-white">
+      <a href="/docs" target="_blank" class="btn btn-outline-light btn-sm">Swagger API (/docs)</a>
+      <span class="small">Xin chào, <strong>{{ user.full_name }}</strong> ({{ user.username }})</span>
+      <a href="/logout" class="btn btn-danger btn-sm">Đăng xuất</a>
+    </div>
+  </nav>
+
+  <div class="container-fluid px-4">
+    <!-- 1. THẺ THỐNG KÊ TỔNG QUAN -->
+    <div class="row g-3 mb-4">
+      <div class="col-md-3">
+        <div class="card stat-card p-3 border-start border-4 border-primary">
+          <div class="text-muted small fw-semibold">TỔNG SỐ ĐƠN HÀNG</div>
+          <div class="fs-4 fw-bold text-primary">{{ "{:,}".format(total_orders) }}</div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card stat-card p-3 border-start border-4 border-success">
+          <div class="text-muted small fw-semibold">TỔNG DOANH THU</div>
+          <div class="fs-4 fw-bold text-success">{{ "{:,.0f}".format(total_revenue) }} VNĐ</div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card stat-card p-3 border-start border-4 border-danger">
+          <div class="text-muted small fw-semibold">ĐƠN ƯU TIÊN CAO (HIGH)</div>
+          <div class="fs-4 fw-bold text-danger">{{ "{:,}".format(by_priority.get('High', 0)) }}</div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card stat-card p-3 border-start border-4 border-info">
+          <div class="text-muted small fw-semibold">MÔ HÌNH AI TỐI ƯU</div>
+          <div class="fs-5 fw-bold text-info">{{ best_model_name }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. BIỂU ĐỒ THỐNG KÊ & KẾT QUẢ HUẤN LUYỆN 3 MODEL -->
+    <div class="row g-3 mb-4">
+      <div class="col-lg-4">
+        <div class="card p-3 h-100">
+          <h6 class="fw-bold text-primary mb-3">Biểu đồ Phân bổ Mức độ Ưu tiên</h6>
+          <canvas id="priorityChart" height="210"></canvas>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card p-3 h-100">
+          <h6 class="fw-bold text-primary mb-3">Biểu đồ Trạng thái Đơn hàng</h6>
+          <canvas id="statusChart" height="210"></canvas>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card p-3 h-100">
+          <h6 class="fw-bold text-primary mb-2">Đánh giá 3 Mô hình ML (Module 2)</h6>
+          <p class="text-muted small mb-2">Tiền xử lý bằng <code>TfidfVectorizer</code> trên 20.000 đơn hàng:</p>
+          <table class="table table-sm table-bordered text-center small mb-2">
+            <thead class="table-light">
+              <tr>
+                <th>Mô hình</th>
+                <th>Accuracy</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>F1-Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for m in ml_metrics %}
+              <tr class="{% if m.Model == best_model_name %}table-success fw-bold{% endif %}">
+                <td class="text-start">{{ m.Model }}</td>
+                <td>{{ m.Accuracy }}%</td>
+                <td>{{ m.Precision }}%</td>
+                <td>{{ m.Recall }}%</td>
+                <td>{{ m.F1_Score }}%</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <div class="alert alert-success py-2 px-3 small mb-0">
+            <strong>Kết luận chọn mô hình:</strong> <b>{{ best_model_name }}</b> đạt F1-Score cao nhất (95.55%) và tốc độ phản hồi nhanh trên môi trường Serverless.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. TÍCH HỢP DỰ ĐOÁN AI, ĐÁNH GIÁ & GỢI Ý + TẠO ĐƠN HÀNG MỚI -->
+    <div class="row g-3 mb-4">
+      <div class="col-lg-6">
+        <div class="card p-3 h-100">
+          <h6 class="fw-bold text-primary mb-2">Trợ lý AI Dự đoán Mức độ Ưu tiên & Gợi ý Xử lý</h6>
+          <p class="text-muted small">Nhập tên sản phẩm và mô tả đơn hàng để mô hình AI phân loại và đề xuất quy trình xử lý:</p>
+          <div class="mb-2">
+            <input type="text" id="aiProduct" class="form-control form-control-sm" placeholder="Tên sản phẩm (VD: Laptop MacBook Pro M3 32GB)" />
+          </div>
+          <div class="mb-2">
+            <textarea id="aiDesc" rows="3" class="form-control form-control-sm" placeholder="Mô tả chi tiết đơn hàng (VD: Khách đặt 3 máy tổng thanh toán 95,000,000 VNĐ, giao hỏa tốc, xuất VAT)"></textarea>
+          </div>
+          <button type="button" onclick="runAiPredict()" class="btn btn-primary btn-sm fw-semibold">Phân tích & Gợi ý bằng AI</button>
+          <div id="aiResultBox" class="mt-3 p-3 rounded bg-light border d-none">
+            <div><strong>Dự đoán mức ưu tiên:</strong> <span id="resPriority" class="badge"></span> (Độ tin cậy: <span id="resConf"></span>%)</div>
+            <div class="small text-muted mt-1">Mô hình sử dụng: <span id="resModel"></span></div>
+            <div class="mt-2 small"><strong>Đánh giá & Gợi ý hành động:</strong> <span id="resRec" class="text-dark"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card p-3 h-100">
+          <h6 class="fw-bold text-primary mb-2">Thêm Đơn hàng Mới (Tự động AI Phân loại & Soạn Email High)</h6>
+          <form method="post" action="/web/orders/create" class="row g-2">
+            <div class="col-md-4">
+              <input type="text" name="order_id" class="form-control form-control-sm" placeholder="Mã đơn (VD: DH99901)" required />
+            </div>
+            <div class="col-md-4">
+              <input type="text" name="customer_name" class="form-control form-control-sm" placeholder="Tên khách hàng" required />
+            </div>
+            <div class="col-md-4">
+              <input type="date" name="order_date" class="form-control form-control-sm" value="2026-12-11" required />
+            </div>
+            <div class="col-md-6">
+              <input type="text" name="product" class="form-control form-control-sm" placeholder="Tên sản phẩm" required />
+            </div>
+            <div class="col-md-3">
+              <input type="number" name="total" class="form-control form-control-sm" placeholder="Tổng tiền (VNĐ)" min="1000" required />
+            </div>
+            <div class="col-md-3">
+              <select name="priority" class="form-select form-select-sm">
+                <option value="AUTO" selected>AI tự phân loại</option>
+                <option value="High">High (Cao)</option>
+                <option value="Medium">Medium (Trung bình)</option>
+                <option value="Low">Low (Thấp)</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <input type="text" name="product_description" class="form-control form-control-sm" placeholder="Mô tả chi tiết đơn hàng (giúp AI phân loại và OpenAI soạn email chuẩn xác hơn)" />
+            </div>
+            <div class="col-12">
+              <button type="submit" class="btn btn-success btn-sm fw-semibold">Lưu đơn hàng & Kích hoạt AI</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. DANH SÁCH ĐƠN HÀNG & BỘ LỌC ĐIỀU KIỆN -->
+    <div class="card p-3 mb-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <h6 class="fw-bold text-primary mb-0">Danh sách Đơn hàng (Tìm thấy {{ "{:,}".format(filtered_count) }} đơn)</h6>
+        <form method="get" action="/" class="d-flex flex-wrap gap-2">
+          <input type="text" name="search" value="{{ filter_search }}" class="form-control form-control-sm" style="width: 220px;" placeholder="Tìm mã đơn, tên khách, SP..." />
+          <select name="priority" class="form-select form-select-sm" style="width: 150px;">
+            <option value="">-- Mức ưu tiên --</option>
+            <option value="High" {% if filter_priority == 'High' %}selected{% endif %}>High</option>
+            <option value="Medium" {% if filter_priority == 'Medium' %}selected{% endif %}>Medium</option>
+            <option value="Low" {% if filter_priority == 'Low' %}selected{% endif %}>Low</option>
+          </select>
+          <select name="status" class="form-select form-select-sm" style="width: 170px;">
+            <option value="">-- Trạng thái --</option>
+            <option value="Đã giao hàng" {% if filter_status == 'Đã giao hàng' %}selected{% endif %}>Đã giao hàng</option>
+            <option value="Đang vận chuyển" {% if filter_status == 'Đang vận chuyển' %}selected{% endif %}>Đang vận chuyển</option>
+            <option value="Đang xử lý" {% if filter_status == 'Đang xử lý' %}selected{% endif %}>Đang xử lý</option>
+            <option value="Đã hủy" {% if filter_status == 'Đã hủy' %}selected{% endif %}>Đã hủy</option>
+            <option value="Đã hoàn trả" {% if filter_status == 'Đã hoàn trả' %}selected{% endif %}>Đã hoàn trả</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm">Lọc dữ liệu</button>
+          <a href="/" class="btn btn-outline-secondary btn-sm">Đặt lại</a>
+        </form>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-hover table-bordered align-middle small">
+          <thead class="table-dark">
+            <tr>
+              <th>Mã ĐH</th>
+              <th>Khách hàng</th>
+              <th>Sản phẩm</th>
+              <th>Ngày đặt</th>
+              <th class="text-end">Tổng tiền</th>
+              <th class="text-center">Ưu tiên</th>
+              <th class="text-center">Trạng thái</th>
+              <th>Mô tả chi tiết</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for o in orders %}
+            <tr>
+              <td class="fw-bold">{{ o.order_id }}</td>
+              <td>{{ o.customer_name }}</td>
+              <td>{{ o.product }}</td>
+              <td>{{ o.order_date }}</td>
+              <td class="text-end fw-semibold">{{ "{:,.0f}".format(o.total) }} VNĐ</td>
+              <td class="text-center">
+                {% if o.priority == 'High' %}
+                <span class="badge badge-high">High</span>
+                {% elif o.priority == 'Medium' %}
+                <span class="badge badge-medium">Medium</span>
+                {% else %}
+                <span class="badge badge-low">Low</span>
+                {% endif %}
+              </td>
+              <td class="text-center">{{ o.status }}</td>
+              <td style="max-width: 320px;" class="text-truncate" title="{{ o.product_description or '' }}">{{ o.product_description or '—' }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="8" class="text-center text-muted py-3">Không có dữ liệu đơn hàng phù hợp.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Phân trang -->
+      <div class="d-flex justify-content-between align-items-center small">
+        <span>Trang <strong>{{ page }}</strong> / {{ total_pages }}</span>
+        <div class="btn-group btn-group-sm">
+          {% if page > 1 %}
+          <a href="/?page={{ page - 1 }}&priority={{ filter_priority }}&status={{ filter_status }}&search={{ filter_search }}" class="btn btn-outline-primary">← Trang trước</a>
+          {% endif %}
+          {% if page < total_pages %}
+          <a href="/?page={{ page + 1 }}&priority={{ filter_priority }}&status={{ filter_status }}&search={{ filter_search }}" class="btn btn-outline-primary">Trang sau →</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. NHẬT KÝ EMAIL TỰ ĐỘNG SOẠN THẢO BẰNG OPENAI (MODULE 3 - ORDERLOGS) -->
+    <div class="card p-3 mb-5">
+      <h6 class="fw-bold text-primary mb-2">Nhật ký Email Phản hồi Tự động cho Đơn hàng High (Module 3 - Bảng OrderLogs)</h6>
+      <p class="text-muted small mb-2">Khi có đơn hàng <b>High</b> được tạo, hệ thống chạy <code>BackgroundTasks</code> gọi OpenAI API soạn email và lưu vào bảng <code>order_logs</code>:</p>
+      <div class="table-responsive">
+        <table class="table table-bordered small align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>ID</th>
+              <th>Mã ĐH</th>
+              <th>Khách hàng</th>
+              <th>Tiêu đề Email</th>
+              <th>Nội dung Email AI soạn</th>
+              <th>Nguồn AI</th>
+              <th>Thời gian</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in recent_logs %}
+            <tr>
+              <td>{{ log.id }}</td>
+              <td class="fw-bold text-danger">{{ log.order_id }}</td>
+              <td>{{ log.customer_name }}</td>
+              <td class="fw-semibold">{{ log.email_subject }}</td>
+              <td style="white-space: pre-line; max-width: 450px;">{{ log.email_content }}</td>
+              <td><span class="badge bg-secondary">{{ log.ai_source }}</span></td>
+              <td>{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7" class="text-center text-muted py-3">Chưa có log email nào. Hãy tạo thử 1 đơn hàng High ở form phía trên!</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Vẽ biểu đồ phân bổ Priority
+    const prioData = {{ by_priority | tojson }};
+    new Chart(document.getElementById('priorityChart'), {
+      type: 'doughnut',
+      data: {
+        labels: ['High (Cao)', 'Medium (Trung bình)', 'Low (Thấp)'],
+        datasets: [{
+          data: [prioData.High || 0, prioData.Medium || 0, prioData.Low || 0],
+          backgroundColor: ['#dc3545', '#fd7e14', '#198754']
+        }]
+      }
+    });
+
+    // Vẽ biểu đồ trạng thái đơn hàng
+    const statusData = {{ by_status | tojson }};
+    new Chart(document.getElementById('statusChart'), {
+      type: 'bar',
+      data: {
+        labels: Object.keys(statusData),
+        datasets: [{
+          label: 'Số lượng đơn hàng',
+          data: Object.values(statusData),
+          backgroundColor: '#2a5298'
+        }]
+      },
+      options: { plugins: { legend: { display: false } } }
+    });
+
+    // Gọi API dự đoán AI & hiển thị gợi ý
+    async function runAiPredict() {
+      const product = document.getElementById('aiProduct').value.trim();
+      const desc = document.getElementById('aiDesc').value.trim();
+      if (!product || !desc) {
+        alert('Vui lòng nhập đầy đủ Tên sản phẩm và Mô tả đơn hàng!');
+        return;
+      }
+      const res = await fetch('/ai/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ product: product, product_description: desc })
+      });
+      const data = await res.json();
+      const box = document.getElementById('aiResultBox');
+      const badge = document.getElementById('resPriority');
+      box.classList.remove('d-none');
+      badge.textContent = data.predicted_priority;
+      badge.className = 'badge ' + (
+        data.predicted_priority === 'High' ? 'badge-high' :
+        data.predicted_priority === 'Medium' ? 'badge-medium' : 'badge-low'
+      );
+      document.getElementById('resConf').textContent = data.confidence;
+      document.getElementById('resModel').textContent = data.model_name;
+      document.getElementById('resRec').textContent = data.recommendation;
+    }
+  </script>
+</body>
+</html>

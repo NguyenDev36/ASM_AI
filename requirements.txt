@@ -1,0 +1,12 @@
+fastapi[standard]
+sqlalchemy
+psycopg2-binary
+pydantic
+python-dotenv
+openpyxl
+scikit-learn
+joblib
+openai
+jinja2
+python-multipart
+itsdangerous
